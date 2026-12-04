@@ -20,6 +20,8 @@ export interface PessoasDoContrato {
 const normalizar = (email: string) => email.trim().toLowerCase()
 
 export function ehEnvolvido(usuario: UsuarioSessao, c: Pick<PessoasDoContrato, 'gestorEmail' | 'responsavelJuridicoEmail'>): boolean {
+  // Sem e-mail no cadastro central, ninguem e "envolvido" -- nem por um campo vazio.
+  if (!usuario.email?.trim()) return false
   const meu = normalizar(usuario.email)
   return normalizar(c.gestorEmail) === meu || normalizar(c.responsavelJuridicoEmail) === meu
 }

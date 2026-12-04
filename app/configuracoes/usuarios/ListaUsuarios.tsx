@@ -4,9 +4,12 @@ import { useMemo, useState } from 'react'
 import { CARGO_PADRAO, nivelDoCargo, type NivelUsuario } from '@/lib/usuario'
 
 interface Usuario {
-  matricula: string
+  id: number
+  login: string
+  /** Sem matricula a pessoa nao consegue entrar neste sistema (lib/usuario.ts). */
+  matricula: string | null
   nome: string
-  email: string
+  email: string | null
   perfil: string | null
   cargo: string | null
   ativo: boolean
@@ -58,7 +61,7 @@ export function ListaUsuarios({ usuarios, cargos }: { usuarios: Usuario[]; cargo
     return usuarios
       .filter((u) => (situacao === 'todos' ? true : situacao === 'ativos' ? u.ativo : !u.ativo))
       .filter((u) => (cargo === 'todos' ? true : cargo === SEM_CARGO ? u.cargo === null : u.cargo === cargo))
-      .filter((u) => !termo || `${u.nome} ${u.matricula} ${u.email} ${u.perfil ?? ''}`.toLowerCase().includes(termo))
+      .filter((u) => !termo || `${u.nome} ${u.login} ${u.matricula ?? ''} ${u.email ?? ''} ${u.perfil ?? ''}`.toLowerCase().includes(termo))
       .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
   }, [usuarios, busca, cargo, situacao])
 
@@ -72,7 +75,7 @@ export function ListaUsuarios({ usuarios, cargos }: { usuarios: Usuario[]; cargo
         </h2>
         <input
           className={`${classeInput} w-56 py-1.5`}
-          placeholder="Nome, matrícula, e-mail ou perfil…"
+          placeholder="Nome, login, matrícula, e-mail…"
           value={busca}
           onChange={(e) => setBusca(e.target.value)}
           aria-label="Buscar usuário"
@@ -112,10 +115,19 @@ export function ListaUsuarios({ usuarios, cargos }: { usuarios: Usuario[]; cargo
           </thead>
           <tbody>
             {filtrados.map((u) => (
-              <tr key={u.matricula} className="border-t border-borda hover:bg-painel-2">
-                <td className="px-4 py-2 font-medium text-tinta">{u.nome}</td>
-                <td className="px-4 py-2 font-mono text-tinta-fraca">{u.matricula}</td>
-                <td className="px-4 py-2 text-tinta-fraca">{u.email}</td>
+              <tr key={u.id} className="border-t border-borda hover:bg-painel-2">
+                <td className="px-4 py-2 font-medium text-tinta">
+                  {u.nome}
+                  <span className="block text-[10px] font-normal text-tinta-fraca">{u.login}</span>
+                </td>
+                <td className="px-4 py-2 font-mono text-tinta-fraca">
+                  {u.matricula ?? (
+                    <span className="font-sans text-status-vencido" title="Sem matrícula no cadastro central: não consegue entrar neste sistema.">
+                      sem matrícula
+                    </span>
+                  )}
+                </td>
+                <td className="px-4 py-2 text-tinta-fraca">{u.email ?? '—'}</td>
                 <td className="px-4 py-2 text-tinta-fraca">{u.perfil ?? '—'}</td>
                 <td className="px-4 py-2">
                   <SeloCargo cargo={u.cargo} />

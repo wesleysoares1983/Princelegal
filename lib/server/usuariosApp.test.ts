@@ -4,10 +4,16 @@ import type { ListagemDoApp, UsuarioDoApp } from './appsPrincesa'
 
 // Hoisted: o mesmo mock sobrevive ao vi.resetModules() de cada teste.
 const listar = vi.hoisted(() => vi.fn<() => Promise<ListagemDoApp | null>>())
-vi.mock('./appsPrincesa', () => ({ listarUsuariosDoApp: listar }))
+vi.mock('./appsPrincesa', async (original) => ({
+  ...(await original<typeof import('./appsPrincesa')>()),
+  listarUsuariosDoApp: listar,
+}))
 
 const ANA: UsuarioDoApp = {
+  id: 42,
+  login: 'ana.ribeiro',
   matricula: '100',
+  cgc: null,
   nome: 'Ana Ribeiro',
   email: 'ana@empresa.com',
   perfil: 'Jurídico',
@@ -23,7 +29,7 @@ const listagem = (...usuarios: UsuarioDoApp[]): ListagemDoApp => ({
 })
 
 const sessaoDe = (u: UsuarioDoApp, extra: Partial<UsuarioSessao> = {}): UsuarioSessao => ({
-  matricula: u.matricula,
+  matricula: u.matricula!,
   nome: u.nome,
   email: u.email,
   perfil: u.perfil,
@@ -63,6 +69,19 @@ describe('revalidarSessao', () => {
     listar.mockResolvedValue(listagem({ ...ANA, ativo: false }))
     const { revalidarSessao } = await modulo()
     expect(await revalidarSessao(sessaoDe(ANA))).toEqual({ tipo: 'revogado' })
+  })
+
+  it('sem matrícula no cadastro central -> revogado (a matrícula é a chave da sessão)', async () => {
+    listar.mockResolvedValue(listagem({ ...ANA, matricula: null }))
+    const { revalidarSessao } = await modulo()
+    expect(await revalidarSessao(sessaoDe(ANA))).toEqual({ tipo: 'revogado' })
+  })
+
+  it('e-mail removido no cadastro central -> atualizado com e-mail nulo', async () => {
+    listar.mockResolvedValue(listagem({ ...ANA, email: null }))
+    const { revalidarSessao } = await modulo()
+    const r = await revalidarSessao(sessaoDe(ANA))
+    expect(r.tipo === 'atualizado' && r.usuario.email).toBeNull()
   })
 
   it('fora da lista do app -> revogado', async () => {

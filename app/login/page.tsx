@@ -5,7 +5,7 @@ import { Suspense, useState } from 'react'
 
 /** Mensagens para quem volta ao login vindo de um redirecionamento (`/login?erro=`). */
 const ERROS_URL: Record<string, string> = {
-  troca_senha: 'Não foi possível concluir a entrada após a troca de senha. Entre com a sua nova senha.',
+  troca_expirada: 'O tempo para definir a nova senha acabou. Entre de novo com a senha temporária.',
   indisponivel: 'Não foi possível validar o acesso agora. Tente novamente em alguns minutos.',
   acesso_revogado: 'Seu acesso a este sistema foi removido ou desativado. Procure o administrador.',
 }
@@ -47,7 +47,7 @@ function TelaLogin() {
   async function aoEntrar() {
     if (entrando) return
     if (!login.trim() || !senha) {
-      setErro('Informe matrícula ou e-mail e a senha para continuar.')
+      setErro('Informe seu usuário e a senha para continuar.')
       return
     }
     setErro('')
@@ -66,8 +66,8 @@ function TelaLogin() {
         return
       }
       if (dados?.acao === 'trocar_senha' && dados.url) {
-        // Senha temporaria: a troca acontece na pagina dos Apps Princesa, que
-        // devolve o navegador para /api/auth/retorno-senha ja com a sessao aberta.
+        // Senha temporaria: troca obrigatoria em /trocar-senha, que ja abre a
+        // sessao ao salvar (o token ficou num cookie cifrado, so no servidor).
         window.location.assign(dados.url)
         return
       }
@@ -96,8 +96,8 @@ function TelaLogin() {
           value={login}
           onChange={(e) => setLogin(e.target.value)}
           autoComplete="username"
-          placeholder="Matrícula ou e-mail"
-          aria-label="Matrícula ou e-mail"
+          placeholder="Login, matrícula ou e-mail"
+          aria-label="Login, matrícula, CPF ou e-mail"
           onKeyDown={(e) => e.key === 'Enter' && aoEntrar()}
           className={classeCampo}
           style={{ left: '65.3%', top: '37.2%', width: '25.7%', height: '5.4%' }}
@@ -154,7 +154,7 @@ function TelaLogin() {
 
         {/* "Esqueceu sua senha?": area clicavel sobre o texto. */}
         <a
-          href="/api/auth/esqueci-senha"
+          href="/esqueci-senha"
           aria-label="Esqueceu sua senha?"
           className="absolute"
           style={{ left: '81.4%', top: '53%', width: '12.5%', height: '2.3%' }}

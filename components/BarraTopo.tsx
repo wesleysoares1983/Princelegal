@@ -2,7 +2,7 @@
 
 import { usePathname } from 'next/navigation'
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AREAS } from '@/lib/areas'
 import { sair, useUsuario } from './ProvedorUsuario'
 
@@ -41,9 +41,6 @@ export function BarraTopo() {
 
 /**
  * Quem esta logado, "Alterar senha" e "Sair".
- *
- * A senha mora no cadastro central (Apps Princesa): trocar e o mesmo fluxo de
- * "esqueci minha senha" de la, aberto em outra aba para nao perder a tela atual.
  */
 function BotaoSair() {
   const usuario = useUsuario()
@@ -51,23 +48,14 @@ function BotaoSair() {
   return (
     <div className="flex items-center gap-2 border-l border-borda pl-3">
       {usuario && (
-        <span className="hidden max-w-[180px] truncate text-[11px] text-tinta-fraca sm:inline" title={`${usuario.email} · matrícula ${usuario.matricula}`}>
+        <span
+          className="hidden max-w-[180px] truncate text-[11px] text-tinta-fraca sm:inline"
+          title={`${usuario.email ?? 'sem e-mail'} · matrícula ${usuario.matricula}`}
+        >
           {usuario.nome}
         </span>
       )}
-      <a
-        href="/api/auth/esqueci-senha"
-        target="_blank"
-        rel="noopener noreferrer"
-        title="Alterar senha"
-        aria-label="Alterar senha"
-        className="flex h-7 w-7 items-center justify-center rounded-md text-tinta-fraca hover:bg-painel-2 hover:text-tinta"
-      >
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="4" y="11" width="16" height="10" rx="2" />
-          <path d="M8 11V7a4 4 0 018 0v4" />
-        </svg>
-      </a>
+      <BotaoAlterarSenha />
       <button
         type="button"
         onClick={sair}
@@ -81,6 +69,100 @@ function BotaoSair() {
           <path d="M21 12H9" />
         </svg>
       </button>
+    </div>
+  )
+}
+
+/**
+ * A senha mora no cadastro central (Apps Princesa): trocar e receber no
+ * proprio e-mail o link para /redefinir-senha. Confirma antes de enviar e
+ * mostra o resultado ali mesmo -- inclusive "seu cadastro nao tem e-mail".
+ */
+function BotaoAlterarSenha() {
+  const [aberto, setAberto] = useState(false)
+  const [estado, setEstado] = useState<{ tipo: 'inicial' | 'enviando' } | { tipo: 'ok' | 'erro'; mensagem: string }>({ tipo: 'inicial' })
+  const caixa = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!aberto) return
+    const fora = (e: MouseEvent) => {
+      if (!caixa.current?.contains(e.target as Node)) setAberto(false)
+    }
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setAberto(false)
+    document.addEventListener('mousedown', fora)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('mousedown', fora)
+      document.removeEventListener('keydown', esc)
+    }
+  }, [aberto])
+
+  async function enviar() {
+    setEstado({ tipo: 'enviando' })
+    try {
+      const resposta = await fetch('/api/auth/alterar-senha', { method: 'POST' })
+      const dados = await resposta.json().catch(() => null)
+      setEstado(
+        dados?.ok
+          ? { tipo: 'ok', mensagem: dados.mensagem }
+          : { tipo: 'erro', mensagem: dados?.mensagem ?? 'Não foi possível enviar agora. Tente novamente.' },
+      )
+    } catch {
+      setEstado({ tipo: 'erro', mensagem: 'Sem conexão com o servidor. Verifique a rede e tente novamente.' })
+    }
+  }
+
+  return (
+    <div ref={caixa} className="relative">
+      <button
+        type="button"
+        onClick={() => {
+          setAberto((v) => !v)
+          if (estado.tipo !== 'enviando') setEstado({ tipo: 'inicial' })
+        }}
+        title="Alterar senha"
+        aria-label="Alterar senha"
+        aria-expanded={aberto}
+        className="flex h-7 w-7 items-center justify-center rounded-md text-tinta-fraca hover:bg-painel-2 hover:text-tinta"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="4" y="11" width="16" height="10" rx="2" />
+          <path d="M8 11V7a4 4 0 018 0v4" />
+        </svg>
+      </button>
+      {aberto && (
+        <div
+          role="dialog"
+          aria-label="Alterar senha"
+          className="absolute right-0 top-9 z-50 w-72 space-y-3 rounded-lg border border-borda bg-painel p-4 text-[12px] shadow-xl"
+        >
+          <p className="font-semibold text-tinta">Alterar senha</p>
+          {estado.tipo === 'ok' || estado.tipo === 'erro' ? (
+            <p role={estado.tipo === 'erro' ? 'alert' : 'status'} className={estado.tipo === 'erro' ? 'text-status-vencido' : 'text-tinta-fraca'}>
+              {estado.mensagem}
+            </p>
+          ) : (
+            <>
+              <p className="leading-relaxed text-tinta-fraca">
+                Enviaremos ao seu e-mail um link para definir a nova senha. Ela vale para todos os sistemas da Princesa.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setAberto(false)} className="rounded-md px-3 py-1.5 text-tinta-fraca hover:bg-painel-2">
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={enviar}
+                  disabled={estado.tipo === 'enviando'}
+                  className="rounded-md bg-marca px-3 py-1.5 font-semibold text-marca-tinta disabled:cursor-wait disabled:opacity-60"
+                >
+                  {estado.tipo === 'enviando' ? 'Enviando…' : 'Enviar link'}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 }

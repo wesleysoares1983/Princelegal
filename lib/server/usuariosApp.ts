@@ -1,6 +1,5 @@
 import type { UsuarioSessao } from '@/lib/usuario'
-import { nivelDoCargo } from '@/lib/usuario'
-import { listarUsuariosDoApp, type ListagemDoApp } from './appsPrincesa'
+import { listarUsuariosDoApp, usuarioDaSessao, type ListagemDoApp } from './appsPrincesa'
 
 /**
  * Copia em memoria de "quem tem acesso a este app", vinda dos Apps Princesa.
@@ -68,16 +67,10 @@ export type ResultadoRevalidacao =
 
 function comparar(sessao: UsuarioSessao, listagem: ListagemDoApp): ResultadoRevalidacao {
   const atual = listagem.usuarios.find((u) => u.matricula === sessao.matricula)
-  if (!atual || !atual.ativo) return { tipo: 'revogado' }
+  // Sem matricula nao e o mesmo usuario (e a chave da sessao) e nem poderia ter entrado.
+  const usuario = atual?.ativo ? usuarioDaSessao(atual) : null
+  if (!usuario) return { tipo: 'revogado' }
 
-  const usuario: UsuarioSessao = {
-    matricula: atual.matricula,
-    nome: atual.nome,
-    email: atual.email,
-    perfil: atual.perfil,
-    cargo: atual.cargo,
-    nivel: nivelDoCargo(atual.cargo),
-  }
   const mudou = (Object.keys(usuario) as (keyof UsuarioSessao)[]).some((k) => usuario[k] !== sessao[k])
   return mudou ? { tipo: 'atualizado', usuario } : { tipo: 'ok' }
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { assinar, verificar } from './token'
+import { assinar, cifrar, decifrar, verificar } from './token'
 
 const SEGREDO = 'segredo-de-teste-com-pelo-menos-32-caracteres!'
 const daquiA = (s: number) => Math.floor(Date.now() / 1000) + s
@@ -40,5 +40,28 @@ describe('token assinado', () => {
     // Assinatura valida para um corpo sem exp: precisa ser recusado mesmo assim.
     const assinado = assinar({ exp: 0 } as { exp: number }, SEGREDO)
     expect(verificar(`${corpo}.${assinado.split('.')[1]}`, SEGREDO)).toBeNull()
+  })
+})
+
+describe('token cifrado', () => {
+  it('ida e volta preserva os dados, que não aparecem em claro', () => {
+    const token = cifrar({ token: 'segredo-central', exp: daquiA(60) }, SEGREDO)
+    expect(token).not.toContain('segredo-central')
+    expect(decifrar<{ token: string; exp: number }>(token, SEGREDO)?.token).toBe('segredo-central')
+  })
+
+  it('recusa conteúdo alterado, tag truncada, outro segredo e token vencido', () => {
+    const token = cifrar({ token: 'x', exp: daquiA(60) }, SEGREDO)
+    const [iv, corpo, tag] = token.split('.')
+    const alterado = Buffer.from(corpo, 'base64url')
+    alterado[0] ^= 1
+    expect(decifrar(`${iv}.${alterado.toString('base64url')}.${tag}`, SEGREDO)).toBeNull()
+    expect(decifrar(`${iv}.${corpo}.${tag.slice(0, 8)}`, SEGREDO)).toBeNull()
+    expect(decifrar(token, `${SEGREDO}-outro`)).toBeNull()
+    expect(decifrar(cifrar({ token: 'x', exp: daquiA(-1) }, SEGREDO), SEGREDO)).toBeNull()
+  })
+
+  it('não aceita um token assinado (só assinado, não cifrado)', () => {
+    expect(decifrar(assinar({ token: 'x', exp: daquiA(60) }, SEGREDO), SEGREDO)).toBeNull()
   })
 })

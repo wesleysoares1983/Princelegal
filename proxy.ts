@@ -5,6 +5,7 @@ import {
   COOKIE_SESSAO,
   definirCookieSessao,
   ehHttps,
+  gravarRedefinicao,
   lerTokenSessao,
   limparSessao,
 } from '@/lib/server/sessao'
@@ -30,10 +31,26 @@ import { podeCadastrar, type UsuarioSessao } from '@/lib/usuario'
 const PUBLICAS = new Set([
   '/api/health',
   '/api/auth/login',
-  '/api/auth/retorno-senha',
   '/api/auth/esqueci-senha',
+  '/api/auth/redefinir-senha',
+  '/api/auth/trocar-senha',
   '/api/auth/sair',
 ])
+
+/** Telas de entrada que nao fazem sentido com sessao aberta: vao para o inicio. */
+const SO_SEM_SESSAO = new Set(['/login', '/esqueci-senha', '/trocar-senha'])
+
+/**
+ * Link do e-mail de senha (`/redefinir-senha?token=...`): o token sai da URL
+ * para um cookie cifrado e o navegador volta para a pagina sem ele -- assim
+ * nao fica no historico, em log de proxy nem no Referer (§6).
+ */
+function guardarTokenDoLink(req: NextRequest, token: string) {
+  const res = NextResponse.redirect(new URL('/redefinir-senha', req.url))
+  res.headers.set('Referrer-Policy', 'no-referrer')
+  gravarRedefinicao(res, token, ehHttps(req))
+  return res
+}
 
 /**
  * 401 da API. /api/v1 usa o envelope padrao (`{ erro: { codigo, mensagem } }`,
@@ -90,10 +107,14 @@ function paginaBarrada(pathname: string, usuario: UsuarioSessao): string | null 
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl
   if (PUBLICAS.has(pathname)) return seguir(req)
+  if (pathname === '/redefinir-senha') {
+    const tokenDoLink = req.nextUrl.searchParams.get('token')
+    return tokenDoLink ? guardarTokenDoLink(req, tokenDoLink) : seguir(req)
+  }
 
   const token = lerTokenSessao(req.cookies.get(COOKIE_SESSAO)?.value)
 
-  if (pathname === '/login') {
+  if (SO_SEM_SESSAO.has(pathname)) {
     return token ? NextResponse.redirect(new URL('/', req.url)) : seguir(req)
   }
   if (!token) return semSessao(req)

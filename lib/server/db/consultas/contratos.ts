@@ -42,7 +42,9 @@ export function sqlDecisaoUrgente(hoje: string): SQL<boolean> {
  */
 export function sqlVisivel(usuario: UsuarioSessao): SQL<boolean> {
   if (usuario.nivel === 'admin') return sql<boolean>`true`
-  const email = usuario.email.trim().toLowerCase()
+  const email = usuario.email?.trim().toLowerCase()
+  // Sem e-mail no cadastro central: so os nao restritos.
+  if (!email) return sql<boolean>`(not ${contratos.acessoRestrito})`
   return sql<boolean>`(not ${contratos.acessoRestrito} or ${contratos.gestorEmail} = ${email} or ${contratos.responsavelJuridicoEmail} = ${email})`
 }
 

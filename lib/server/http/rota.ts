@@ -45,7 +45,7 @@ function respostaErro(corpo: CorpoErro, status: number) {
 }
 
 /** Primeiro IP de X-Forwarded-For (o cliente, atras do proxy reverso). So aceita IP valido: a coluna e `inet`. */
-function ipDaRequisicao(req: NextRequest): string | null {
+export function ipDaRequisicao(req: NextRequest): string | null {
   const candidato =
     req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('x-real-ip')?.trim() || null
   return candidato && isIP(candidato) ? candidato : null

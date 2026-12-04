@@ -1,4 +1,5 @@
 import { unstable_rethrow } from 'next/navigation'
+import { nivelDoCargo, type UsuarioSessao } from '@/lib/usuario'
 import { configAppsPrincesa } from './config'
 
 /**
@@ -6,25 +7,51 @@ import { configAppsPrincesa } from './config'
  *
  * Contrato em docs/INTEGRACAO_USUARIOS.md. Sempre backend a backend: a
  * `X-Internal-Key` nunca pode chegar ao navegador, por isso este modulo so
- * e importado por Route Handlers.
+ * e importado por Route Handlers, paginas do servidor e o proxy.
+ *
+ * Os Apps Princesa nao tem mais telas de senha: as telas sao deste app
+ * (/esqueci-senha, /redefinir-senha, /trocar-senha) e daqui saem so as
+ * chamadas.
  */
 
 export interface UsuarioCentral {
-  matricula: string
+  /** Chave fixa no cadastro central; login/matricula/cgc podem ser editados. */
+  id: number
+  login: string
+  matricula: string | null
+  /** CPF/CNPJ so com digitos. */
+  cgc: string | null
   nome: string
-  email: string
+  email: string | null
   perfil: string | null
   cargo: string | null
 }
 
 export type ResultadoLogin =
   | { tipo: 'ok'; usuario: UsuarioCentral }
-  | { tipo: 'senha_temporaria'; token: string }
+  | { tipo: 'senha_temporaria'; token: string; usuario: UsuarioCentral | null }
   | { tipo: 'credenciais_invalidas' | 'usuario_inativo' | 'sem_acesso_app' | 'indisponivel' }
 
-export type ResultadoValidacaoToken = { tipo: 'ok'; usuario: UsuarioCentral } | { tipo: 'token_invalido' | 'indisponivel' }
+/** Erros de senha nova (§4) que a tela traduz. */
+export type ErroSenhaNova =
+  | { tipo: 'senha_curta'; tamanhoMinimo: number }
+  | { tipo: 'senhas_diferentes' | 'token_expirado' | 'token_invalido' | 'indisponivel' }
+
+export type ResultadoTrocaTemporaria =
+  | { tipo: 'ok'; usuario: UsuarioCentral }
+  | { tipo: 'usuario_inativo' | 'sem_acesso_app' }
+  | ErroSenhaNova
+
+export type ResultadoInspecao =
+  | { tipo: 'ok'; tipoToken: 'boas_vindas' | 'redefinicao'; usuario: { nome: string; login: string } }
+  | { tipo: 'token_expirado' | 'token_invalido' | 'indisponivel' }
+
+export type ResultadoDisparo = { tipo: 'ok' } | { tipo: 'usuario_sem_email' | 'sem_acesso_app' | 'nao_encontrado' | 'indisponivel' }
 
 const TEMPO_LIMITE_MS = 10_000
+
+/** Hoje 8; vem na resposta `senha_curta`, este e so o reserva. */
+const TAMANHO_MINIMO_PADRAO = 8
 
 interface RespostaCentral {
   status: number
@@ -59,24 +86,43 @@ async function chamar(caminho: string, dados?: Record<string, unknown>): Promise
   }
 }
 
+/** Resposta fora do contrato: e problema de configuracao/versao, nao do usuario. Loga e trata como indisponivel. */
+function inesperada(rota: string, { status, corpo }: RespostaCentral): { tipo: 'indisponivel' } {
+  // 401 "Não autorizado." = chave interna errada; 400 "app_id inválido." = APP_ID errado.
+  console.error(`[apps-princesa] ${rota}: resposta inesperada (HTTP ${status}): ${String(corpo.erro)}`)
+  return { tipo: 'indisponivel' }
+}
+
+const textoOuNulo = (v: unknown) => (typeof v === 'string' && v ? v : null)
+
 function lerUsuario(valor: unknown): UsuarioCentral | null {
   if (!valor || typeof valor !== 'object') return null
   const u = valor as Record<string, unknown>
-  if (typeof u.matricula !== 'string' || typeof u.nome !== 'string' || typeof u.email !== 'string') return null
+  // So id, login e nome estao sempre presentes (§3).
+  if (typeof u.id !== 'number' || typeof u.login !== 'string' || typeof u.nome !== 'string') return null
   return {
-    matricula: u.matricula,
+    id: u.id,
+    login: u.login,
+    matricula: textoOuNulo(u.matricula),
+    cgc: textoOuNulo(u.cgc),
     nome: u.nome,
-    email: u.email,
-    perfil: typeof u.perfil === 'string' ? u.perfil : null,
-    cargo: typeof u.cargo === 'string' ? u.cargo : null,
+    email: textoOuNulo(u.email),
+    perfil: textoOuNulo(u.perfil),
+    cargo: textoOuNulo(u.cargo),
   }
 }
 
-/** `usuario` aceita matricula ou e-mail -- quem decide qual e a API central (tem "@" = e-mail). */
+/** Usuario da sessao deste app; `null` = sem matricula, que aqui e obrigatoria (lib/usuario.ts). */
+export function usuarioDaSessao(u: UsuarioCentral): UsuarioSessao | null {
+  if (!u.matricula) return null
+  return { matricula: u.matricula, nome: u.nome, email: u.email, perfil: u.perfil, cargo: u.cargo, nivel: nivelDoCargo(u.cargo) }
+}
+
+/** `usuario` aceita login, matricula, CPF/CNPJ ou e-mail -- quem decide qual e a API central. */
 export async function autenticar(usuario: string, senha: string): Promise<ResultadoLogin> {
   const resposta = await chamar('api/interno/usuarios/login', { usuario, senha, app_id: configAppsPrincesa().appId })
   if (!resposta) return { tipo: 'indisponivel' }
-  const { status, corpo } = resposta
+  const { corpo } = resposta
 
   if (corpo.sucesso === true) {
     const u = lerUsuario(corpo.usuario)
@@ -91,29 +137,101 @@ export async function autenticar(usuario: string, senha: string): Promise<Result
     case 'sem_acesso_app':
       return { tipo: corpo.erro }
     case 'senha_temporaria':
-      if (typeof corpo.token === 'string' && corpo.token) return { tipo: 'senha_temporaria', token: corpo.token }
+      if (typeof corpo.token === 'string' && corpo.token) {
+        return { tipo: 'senha_temporaria', token: corpo.token, usuario: lerUsuario(corpo.usuario) }
+      }
       break
   }
-
-  // 401 "Não autorizado." = chave interna errada; 400 = APP_ID invalido. Os
-  // dois sao erro de configuracao deste app, nao do usuario.
-  console.error(`[apps-princesa] login: resposta inesperada (HTTP ${status}): ${String(corpo.erro)}`)
-  return { tipo: 'indisponivel' }
+  return inesperada('login', resposta)
 }
 
-export async function validarTokenRedefinicao(token: string): Promise<ResultadoValidacaoToken> {
-  const resposta = await chamar('api/interno/usuarios/validar-token-redefinicao', { token })
+/** Traduz os erros comuns de definicao de senha (§4). `null` = nao e um deles. */
+function erroSenhaNova(corpo: Record<string, unknown>): ErroSenhaNova | null {
+  switch (corpo.erro) {
+    case 'senha_curta':
+      return { tipo: 'senha_curta', tamanhoMinimo: Number(corpo.tamanho_minimo) || TAMANHO_MINIMO_PADRAO }
+    case 'senhas_diferentes':
+    case 'token_expirado':
+    case 'token_invalido':
+      return { tipo: corpo.erro }
+  }
+  return null
+}
+
+/**
+ * Envia (ou tenta enviar) os e-mails com o link apontando para `url`; se os
+ * Apps Princesa recusarem a URL (host diferente do `link` cadastrado do app),
+ * repete sem ela e o link cai no padrao `{link}/redefinir-senha`. Assim o
+ * mesmo codigo serve em producao, em homologacao e em localhost.
+ */
+async function chamarComUrl(caminho: string, dados: Record<string, unknown>, url: string | undefined) {
+  const resposta = await chamar(caminho, url ? { ...dados, url } : dados)
+  if (url && resposta?.corpo.erro === 'url_invalida') {
+    console.warn(`[apps-princesa] ${caminho}: url ${url} recusada; usando o link cadastrado do app`)
+    return chamar(caminho, dados)
+  }
+  return resposta
+}
+
+/**
+ * "Esqueci minha senha" (§5). A API responde igual exista ou nao o usuario --
+ * e a tela tambem deve. `false` so quando a chamada falhou de verdade.
+ */
+export async function pedirRedefinicao(usuario: string, url?: string): Promise<boolean> {
+  const resposta = await chamarComUrl('api/interno/usuarios/esqueci-senha', { usuario, app_id: configAppsPrincesa().appId }, url)
+  if (!resposta) return false
+  if (resposta.corpo.sucesso === true) return true
+  inesperada('esqueci-senha', resposta)
+  return false
+}
+
+/** Disparo administrativo (§8), com resposta explicita -- so para quem ja esta logado. */
+export async function dispararReset(usuario: string, url?: string): Promise<ResultadoDisparo> {
+  const resposta = await chamarComUrl('api/interno/usuarios/disparar-reset', { usuario, app_id: configAppsPrincesa().appId }, url)
   if (!resposta) return { tipo: 'indisponivel' }
   const { status, corpo } = resposta
+  if (corpo.sucesso === true) return { tipo: 'ok' }
+  if (corpo.erro === 'usuario_sem_email' || corpo.erro === 'sem_acesso_app') return { tipo: corpo.erro }
+  if (status === 404 && corpo.erro !== 'app_nao_encontrado') return { tipo: 'nao_encontrado' }
+  return inesperada('disparar-reset', resposta)
+}
+
+/** Tipo e dono do token do link do e-mail (§6), sem consumi-lo. */
+export async function inspecionarToken(token: string): Promise<ResultadoInspecao> {
+  const resposta = await chamar('api/interno/usuarios/inspecionar-token', { token })
+  if (!resposta) return { tipo: 'indisponivel' }
+  const { corpo } = resposta
+
+  const u = corpo.usuario as Record<string, unknown> | undefined
+  if (corpo.sucesso === true && (corpo.tipo === 'boas_vindas' || corpo.tipo === 'redefinicao') && typeof u?.nome === 'string') {
+    return { tipo: 'ok', tipoToken: corpo.tipo, usuario: { nome: u.nome, login: typeof u.login === 'string' ? u.login : '' } }
+  }
+  if (corpo.erro === 'token_expirado' || corpo.erro === 'token_invalido') return { tipo: corpo.erro }
+  return inesperada('inspecionar-token', resposta)
+}
+
+/** Define a senha pelo link do e-mail (§6). Nao abre sessao: o usuario entra pelo login depois. */
+export async function redefinirSenha(token: string, senha: string, confirmarSenha: string): Promise<{ tipo: 'ok' } | ErroSenhaNova> {
+  const resposta = await chamar('api/interno/usuarios/redefinir-senha', { token, senha, confirmar_senha: confirmarSenha })
+  if (!resposta) return { tipo: 'indisponivel' }
+  if (resposta.corpo.sucesso === true) return { tipo: 'ok' }
+  return erroSenhaNova(resposta.corpo) ?? inesperada('redefinir-senha', resposta)
+}
+
+/** Troca obrigatoria da senha temporaria (§7). Sucesso equivale a um login. */
+export async function trocarSenhaTemporaria(token: string, senha: string, confirmarSenha: string): Promise<ResultadoTrocaTemporaria> {
+  const resposta = await chamar('api/interno/usuarios/trocar-senha-temporaria', { token, senha, confirmar_senha: confirmarSenha })
+  if (!resposta) return { tipo: 'indisponivel' }
+  const { corpo } = resposta
 
   if (corpo.sucesso === true) {
     const u = lerUsuario(corpo.usuario)
     if (u) return { tipo: 'ok', usuario: u }
+    console.error('[apps-princesa] trocar-senha-temporaria: resposta de sucesso sem os dados do usuário')
+    return { tipo: 'indisponivel' }
   }
-  if (corpo.erro === 'token_invalido') return { tipo: 'token_invalido' }
-
-  console.error(`[apps-princesa] validar-token-redefinicao: resposta inesperada (HTTP ${status}): ${String(corpo.erro)}`)
-  return { tipo: 'indisponivel' }
+  if (corpo.erro === 'usuario_inativo' || corpo.erro === 'sem_acesso_app') return { tipo: corpo.erro }
+  return erroSenhaNova(corpo) ?? inesperada('trocar-senha-temporaria', resposta)
 }
 
 export interface UsuarioDoApp extends UsuarioCentral {
@@ -163,14 +281,4 @@ export async function listarUsuariosDoApp(): Promise<ListagemDoApp | null> {
       .map((c) => ({ nome: c.nome as string, totalUsuarios: Number(c.total_usuarios) || 0 })),
     usuarios,
   }
-}
-
-/** Pagina publica de "esqueci minha senha" -- tambem usada para trocar a senha por vontade propria. */
-export function urlEsqueciSenha(): string {
-  return `${configAppsPrincesa().url}/esqueci-senha`
-}
-
-/** Troca obrigatoria de senha temporaria; os Apps Princesa voltam para `retorno` com `?token_confirmacao=`. */
-export function urlRedefinirSenha(token: string, retorno: string): string {
-  return `${configAppsPrincesa().url}/redefinir-senha/${encodeURIComponent(token)}?retorno=${encodeURIComponent(retorno)}`
 }

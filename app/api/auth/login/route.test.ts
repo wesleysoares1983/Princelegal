@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { verificar } from '@/lib/server/token'
+import { decifrar, verificar } from '@/lib/server/token'
 import { POST } from './route'
 
 /**
@@ -31,7 +31,7 @@ function entrar(corpo: unknown, cabecalhos: Record<string, string> = {}) {
   )
 }
 
-const USUARIO = { matricula: '100', nome: 'Ana', email: 'ana@empresa.com', perfil: 'Jurídico', cargo: 'ADMIN' }
+const USUARIO = { id: 42, login: 'ana', matricula: '100', cgc: null, nome: 'Ana', email: 'ana@empresa.com', perfil: 'Jurídico', cargo: 'ADMIN' }
 
 describe('POST /api/auth/login', () => {
   it('sucesso: abre sessão com nível derivado do cargo e devolve o destino', async () => {
@@ -48,7 +48,25 @@ describe('POST /api/auth/login', () => {
     expect(token?.l).toBe(true)
   })
 
-  it('envia matrícula/e-mail, senha e APP_ID com a chave interna, backend a backend', async () => {
+  it('usuário sem e-mail entra (e-mail nulo na sessão)', async () => {
+    central(200, { sucesso: true, usuario: { ...USUARIO, email: null } })
+    const res = await entrar({ usuario: 'ana', senha: 's' })
+    expect(res.status).toBe(200)
+    const token = verificar<{ u: { email: string | null }; exp: number }>(res.cookies.get('cj_sessao')!.value, SEGREDO)
+    expect(token?.u.email).toBeNull()
+  })
+
+  it('usuário sem matrícula -> 403 sem_matricula, sem sessão, orientando procurar a TI', async () => {
+    central(200, { sucesso: true, usuario: { ...USUARIO, matricula: null } })
+    const res = await entrar({ usuario: 'ana', senha: 's' })
+    expect(res.status).toBe(403)
+    const corpo = await res.json()
+    expect(corpo.erro).toBe('sem_matricula')
+    expect(corpo.mensagem).toMatch(/TI/)
+    expect(res.cookies.get('cj_sessao')).toBeUndefined()
+  })
+
+  it('envia identificador, senha e APP_ID com a chave interna, backend a backend', async () => {
     central(200, { sucesso: true, usuario: USUARIO })
     await entrar({ usuario: ' ana@empresa.com ', senha: ' s ' })
     const [url, init] = fetchFalso.mock.calls[0]
@@ -81,20 +99,26 @@ describe('POST /api/auth/login', () => {
     expect(res.cookies.get('cj_sessao')).toBeUndefined()
   })
 
-  it('senha temporária: manda trocar nos Apps Princesa e volta pelo nosso retorno', async () => {
-    central(403, { sucesso: false, erro: 'senha_temporaria', token: 'tok/en' })
-    const res = await entrar(
-      { usuario: '100', senha: 's', lembrar: true, destino: '/alertas' },
-      { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'contratos.intranet' },
-    )
-    const corpo = await res.json()
-    expect(corpo.acao).toBe('trocar_senha')
-    const url = new URL(corpo.url)
-    expect(url.pathname).toBe('/redefinir-senha/tok%2Fen')
-    expect(url.searchParams.get('retorno')).toBe('https://contratos.intranet/api/auth/retorno-senha')
+  it('senha temporária: token cifrado em cookie e o navegador vai para /trocar-senha', async () => {
+    central(403, { sucesso: false, erro: 'senha_temporaria', token: 'tok-central', usuario: USUARIO })
+    const res = await entrar({ usuario: '100', senha: 's', lembrar: true, destino: '/alertas' })
+    expect(await res.json()).toEqual({ ok: false, acao: 'trocar_senha', url: '/trocar-senha' })
     expect(res.cookies.get('cj_sessao')).toBeUndefined()
-    const pendente = verificar<{ lembrar: boolean; destino: string; exp: number }>(res.cookies.get('cj_troca_senha')!.value, SEGREDO)
-    expect(pendente).toMatchObject({ lembrar: true, destino: '/alertas' })
+    const cookie = res.cookies.get('cj_troca_senha')!
+    expect(cookie.httpOnly).toBe(true)
+    expect(cookie.maxAge).toBe(5 * 60)
+    // O token dos Apps Princesa nao aparece em claro no cookie.
+    expect(cookie.value).not.toContain('tok-central')
+    expect(Buffer.from(cookie.value.split('.')[1], 'base64url').toString()).not.toContain('tok-central')
+    const pendente = decifrar<{ token: string; lembrar: boolean; destino: string; exp: number }>(cookie.value, SEGREDO)
+    expect(pendente).toMatchObject({ token: 'tok-central', lembrar: true, destino: '/alertas' })
+  })
+
+  it('senha temporária de quem não tem matrícula -> barra antes da troca', async () => {
+    central(403, { sucesso: false, erro: 'senha_temporaria', token: 't', usuario: { ...USUARIO, matricula: null } })
+    const res = await entrar({ usuario: 'ana', senha: 's' })
+    expect((await res.json()).erro).toBe('sem_matricula')
+    expect(res.cookies.get('cj_troca_senha')).toBeUndefined()
   })
 
   it('chave interna errada (401 "Não autorizado.") é erro de configuração -> 503', async () => {

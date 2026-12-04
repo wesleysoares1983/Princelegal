@@ -1,8 +1,8 @@
 import { cookies } from 'next/headers'
 import type { NextRequest, NextResponse } from 'next/server'
-import type { UsuarioSessao } from '@/lib/usuario'
+import { PAGINAS_DE_ENTRADA, type UsuarioSessao } from '@/lib/usuario'
 import { segredoSessao } from './config'
-import { agoraEmSegundos, assinar, verificar } from './token'
+import { agoraEmSegundos, assinar, cifrar, decifrar, verificar } from './token'
 
 /**
  * Sessao do app: um cookie httpOnly assinado com os dados do usuario.
@@ -15,13 +15,21 @@ import { agoraEmSegundos, assinar, verificar } from './token'
  */
 
 export const COOKIE_SESSAO = 'cj_sessao'
-/** Guarda "lembrar" e o destino enquanto o usuario troca a senha temporaria nos Apps Princesa. */
+/** Token da troca obrigatoria de senha temporaria (+ "lembrar" e destino do login). */
 export const COOKIE_TROCA_SENHA = 'cj_troca_senha'
-export const CAMINHO_RETORNO_SENHA = '/api/auth/retorno-senha'
+/** Token do link de definicao/redefinicao de senha do e-mail. */
+export const COOKIE_REDEFINICAO = 'cj_redefinicao'
 
 const DURACAO_PADRAO_S = 8 * 60 * 60
 const DURACAO_LEMBRAR_S = 30 * 24 * 60 * 60
-const DURACAO_TROCA_SENHA_S = 15 * 60
+/** O token de senha temporaria dos Apps Princesa vale 5 minutos; o cookie nao passa disso. */
+const DURACAO_TROCA_SENHA_S = 5 * 60
+/**
+ * O link do e-mail vale 30 min (redefinicao) ou 7 dias (boas-vindas); quem
+ * vale e o token, conferido nos Apps Princesa. O cookie so precisa durar o
+ * preenchimento do formulario -- depois, basta clicar no link de novo.
+ */
+const DURACAO_REDEFINICAO_S = 60 * 60
 
 export interface TokenSessao {
   u: UsuarioSessao
@@ -30,10 +38,11 @@ export interface TokenSessao {
   exp: number
 }
 
-interface TokenTrocaSenha {
+export interface TrocaSenhaPendente {
+  /** Token dos Apps Princesa -- nunca sai do servidor em claro (cookie cifrado). */
+  token: string
   lembrar: boolean
   destino: string
-  exp: number
 }
 
 export function lerTokenSessao(token: string | undefined): TokenSessao | null {
@@ -79,25 +88,48 @@ export function limparSessao(res: NextResponse) {
   res.cookies.set(COOKIE_SESSAO, '', { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 0 })
 }
 
-export function gravarTrocaSenha(res: NextResponse, lembrar: boolean, destino: string, seguro: boolean) {
-  const token = assinar({ lembrar, destino, exp: agoraEmSegundos() + DURACAO_TROCA_SENHA_S }, segredoSessao())
-  res.cookies.set(COOKIE_TROCA_SENHA, token, {
+/**
+ * Tokens de senha dos Apps Princesa: o doc pede que fiquem no backend, nao no
+ * navegador. Sem armazenamento de sessao no servidor, o cookie leva o token
+ * cifrado (token.ts) -- o navegador guarda, mas nao le nem altera.
+ */
+function gravarCifrado(res: NextResponse, nome: string, dados: Record<string, unknown>, duracao: number, seguro: boolean) {
+  res.cookies.set(nome, cifrar({ ...dados, exp: agoraEmSegundos() + duracao }, segredoSessao()), {
     httpOnly: true,
     sameSite: 'lax',
     secure: seguro,
-    path: CAMINHO_RETORNO_SENHA,
-    maxAge: DURACAO_TROCA_SENHA_S,
+    path: '/',
+    maxAge: duracao,
   })
 }
 
-export function lerTrocaSenha(req: NextRequest): { lembrar: boolean; destino: string } | null {
-  const dados = verificar<TokenTrocaSenha>(req.cookies.get(COOKIE_TROCA_SENHA)?.value, segredoSessao())
-  return dados ? { lembrar: dados.lembrar === true, destino: destinoSeguro(dados.destino) } : null
+function limparCookie(res: NextResponse, nome: string) {
+  res.cookies.set(nome, '', { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 0 })
 }
 
-export function limparTrocaSenha(res: NextResponse) {
-  res.cookies.set(COOKIE_TROCA_SENHA, '', { httpOnly: true, sameSite: 'lax', path: CAMINHO_RETORNO_SENHA, maxAge: 0 })
+export function gravarTrocaSenha(res: NextResponse, pendente: TrocaSenhaPendente, seguro: boolean) {
+  gravarCifrado(res, COOKIE_TROCA_SENHA, { ...pendente }, DURACAO_TROCA_SENHA_S, seguro)
 }
+
+/** Recebe o valor do cookie: serve a Route Handlers (`req.cookies`) e a paginas (`cookies()`). */
+export function lerTrocaSenha(valor: string | undefined): TrocaSenhaPendente | null {
+  const dados = decifrar<TrocaSenhaPendente & { exp: number }>(valor, segredoSessao())
+  if (!dados || typeof dados.token !== 'string') return null
+  return { token: dados.token, lembrar: dados.lembrar === true, destino: destinoSeguro(dados.destino) }
+}
+
+export const limparTrocaSenha = (res: NextResponse) => limparCookie(res, COOKIE_TROCA_SENHA)
+
+export function gravarRedefinicao(res: NextResponse, token: string, seguro: boolean) {
+  gravarCifrado(res, COOKIE_REDEFINICAO, { token }, DURACAO_REDEFINICAO_S, seguro)
+}
+
+export function lerRedefinicao(valor: string | undefined): string | null {
+  const dados = decifrar<{ token: string; exp: number }>(valor, segredoSessao())
+  return typeof dados?.token === 'string' ? dados.token : null
+}
+
+export const limparRedefinicao = (res: NextResponse) => limparCookie(res, COOKIE_REDEFINICAO)
 
 /**
  * Para onde mandar o usuario depois de entrar: so caminhos internos.
@@ -109,7 +141,7 @@ export function destinoSeguro(valor: unknown): string {
   if (typeof valor !== 'string' || !valor.startsWith('/') || valor.startsWith('//') || valor.startsWith('/\\')) {
     return '/'
   }
-  if (valor === '/login' || valor.startsWith('/login?') || valor.startsWith('/api/')) return '/'
+  if (valor.startsWith('/api/') || PAGINAS_DE_ENTRADA.some((p) => valor === p || valor.startsWith(`${p}?`))) return '/'
   return valor
 }
 

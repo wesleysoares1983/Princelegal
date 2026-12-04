@@ -161,8 +161,10 @@ export function filtrosContratos(usuario: UsuarioSessao, f: Partial<FiltroContra
   for (const [valor, coluna] of porOpcao) if (valor) condicoes.push(eq(coluna, valor))
 
   if (f.envolvido === 'eu') {
-    const email = usuario.email.trim().toLowerCase()
-    condicoes.push(sql`(${contratos.gestorEmail} = ${email} or ${contratos.responsavelJuridicoEmail} = ${email})`)
+    const email = usuario.email?.trim().toLowerCase()
+    condicoes.push(
+      email ? sql`(${contratos.gestorEmail} = ${email} or ${contratos.responsavelJuridicoEmail} = ${email})` : sql`false`,
+    )
   }
   return condicoes
 }
@@ -427,8 +429,11 @@ async function validarOpcoes(ex: Executor, dados: object, atuais: Partial<Record
 
 export function mensagemTrancado(usuario: UsuarioSessao) {
   return erroRegraNegocio(
-    `Com acesso restrito, só administradores, o gestor e o responsável jurídico veem o contrato — e o seu e-mail (${usuario.email}) não é nenhum dos dois. ` +
-      'Confira os e-mails digitados ou deixe o contrato sem restrição.',
+    (usuario.email
+      ? `Com acesso restrito, só administradores, o gestor e o responsável jurídico veem o contrato — e o seu e-mail (${usuario.email}) não é nenhum dos dois. ` +
+        'Confira os e-mails digitados ou deixe o contrato sem restrição.'
+      : 'Com acesso restrito, só administradores, o gestor e o responsável jurídico veem o contrato — e o seu cadastro não tem e-mail, então você ficaria sem acesso. ' +
+        'Deixe o contrato sem restrição ou peça à TI para cadastrar o seu e-mail.'),
   )
 }
 

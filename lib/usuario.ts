@@ -14,13 +14,26 @@
 
 export type NivelUsuario = 'admin' | 'funcionario' | 'leitura'
 
+/**
+ * Telas de entrada (login e senha): publicas, sem menu nem barra (Casca) e
+ * nunca destino depois do login. /redefinir-senha abre tambem com sessao --
+ * e onde cai o link do e-mail.
+ */
+export const PAGINAS_DE_ENTRADA = ['/login', '/esqueci-senha', '/redefinir-senha', '/trocar-senha']
+
 /** Cargo padrao no cadastro central: cadastra (ver `podeCadastrar`). */
 export const CARGO_PADRAO = 'FUNCIONARIO'
 
+/**
+ * A matricula e a identidade do usuario neste app (carimbos de autoria,
+ * revalidacao da sessao): quem nao tem matricula no cadastro central nao
+ * entra. O e-mail pode faltar -- sem ele a pessoa so nao e "envolvida" em
+ * nenhum contrato (permissoes.ts).
+ */
 export interface UsuarioSessao {
   matricula: string
   nome: string
-  email: string
+  email: string | null
   perfil: string | null
   cargo: string | null
   nivel: NivelUsuario
