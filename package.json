@@ -22,11 +22,11 @@
     "alertas:agora": "npm run worker:build && node dist/worker.cjs alertas"
   },
   "dependencies": {
-    "@tanstack/react-query": "^5.108.4",
+    "@tanstack/react-query": "^5.108.9",
     "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",
-    "next": "^16.5.0",
-    "node-cron": "^4.6.0",
+    "next": "^16.5.3",
+    "node-cron": "^4.6.2",
     "nodemailer": "^10.6.3",
     "pino": "^10.4.0",
     "postgres": "^3.4.9",
